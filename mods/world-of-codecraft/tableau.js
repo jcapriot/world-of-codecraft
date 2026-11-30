@@ -113,7 +113,7 @@ export default class Tableau {
     return v_flex().gap(0).pt(2).child(head).when(open, (e) => e.children(done.map(row)));
   }
 
-  // Past quests: earlier Claude Code sessions in this district's folders, not running now. Folded by
+  // Past quests: earlier Claude Code and Codex sessions in this district's folders, not running now. Folded by
   // default; unfolding looks them up. Click one: resume it as a new quest. ×: archive it (↺: bring back).
   pastQuests(sp, cx) {
     if (props()?.demo) return null;
@@ -141,12 +141,13 @@ export default class Tableau {
         .tooltip(t("pastQuestTip", x.title, x.prompt, ago(x.mtime), x.turns, x.cwd))
         .on_click(() => {
           if (!sp.active) run("space.select", { id: sp.id });
-          run("tab.new", { space: sp.id, folder: x.folder, name: clip(x.title || t("pastResumed"), 40), argv: ["claude", "--resume", x.id] });
+          run("tab.new", { space: sp.id, folder: x.folder, name: clip(x.title || t("pastResumed"), 40), argv: x.agent === "codex" ? ["codex", "resume", x.id] : ["claude", "--resume", x.id] });
           this.past.setArchived(x.id, false);
           this.past.stale(sp);
         })
         .child(txt("❧", 13, archived ? P.faint : P.goldLo, 700).flex_none())
         .child(txt(clip(name, 40), 13, archived ? P.faint : P.dim, 700).flex_1().min_w(0).truncate())
+        .when(x.agent === "codex", (e) => e.child(txt("Codex", 11, archived ? P.faint : P.bronze, 800).flex_none()))
         .child(txt(ago(x.mtime), 12, P.faint, 700).flex_none())
         .child(div().id(`passee-x-${x.id}`).w(16).h(18).flex_none().flex().items_center().justify_center().rounded(2)
           .hover((s) => s.bg("#ffffff20"))

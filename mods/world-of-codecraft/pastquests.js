@@ -1,4 +1,4 @@
-// Past quests: a district's earlier Claude Code sessions, for the board. Like the session list in
+// Past quests: a district's earlier Claude Code and Codex sessions, for the board. Like the session list in
 // VS Code: newest first, click one to resume it as a new quest (`claude --resume <id>` in a new tab),
 // archive the ones you're done with (kept per screen, in this mod's localStorage).
 //
@@ -6,6 +6,7 @@
 // and each running one in ~/.claude/sessions/<pid>.json. A small Python script (run with `exec`, on the
 // space's machine) lists the logs for the district's folders, reads each one's title (the last
 // custom or AI title, else its first prompt), and leaves out sessions that are running now. It caches
+// Codex runs are read too (see the script). It caches
 // what it read in ~/.cache/wocc-past-quests.json, keyed by size and modified time, so a look only
 // reads logs that changed.
 
@@ -22,7 +23,7 @@ try:
     with open(cache_path) as f: cache = json.load(f)
 except Exception:
     cache = {}
-live = set()
+live, keep = set(), {}
 try:
     for n in os.listdir(os.path.join(root, "sessions")):
         if not n.endswith(".json"): continue
@@ -66,7 +67,71 @@ def scan(p):
                     except Exception: pass
     return {"title": custom or title, "prompt": prompt, "cwd": cwd, "turns": turns}
 
-out, keep = {}, {}
+# Codex: each run is ~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl; its first line
+# (session_meta) has the id and the folder it ran in. Names are in session_index.jsonl. A running
+# one holds a lock on thread-writer-locks/<id>.lock.
+croot = os.path.expanduser("~/.codex")
+clive, cnames = set(), {}
+try:
+    import fcntl
+    ld = os.path.join(croot, "thread-writer-locks")
+    for n in os.listdir(ld):
+        if not n.endswith(".lock") or n.startswith("."): continue
+        fd = os.open(os.path.join(ld, n), os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB); fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            clive.add(n[:-5])
+        finally:
+            os.close(fd)
+except Exception:
+    pass
+try:
+    with open(os.path.join(croot, "session_index.jsonl"), "rb") as f:
+        for line in f:
+            try: d = json.loads(line)
+            except Exception: continue
+            if d.get("id") and d.get("thread_name"): cnames[d["id"]] = d["thread_name"]
+except Exception:
+    pass
+
+def scan_codex(p):
+    sid = cwd = prompt = None
+    sub = False
+    turns = 0
+    with open(p, "rb") as f:
+        for line in f:
+            if sid is None and b'"session_meta"' in line:
+                try: m = json.loads(line).get("payload") or {}
+                except Exception: continue
+                sid, cwd = m.get("id") or m.get("session_id"), m.get("cwd")
+                sub = m.get("thread_source") not in (None, "user")
+            elif b'"role":"user"' in line and b'"response_item"' in line:
+                try: m = json.loads(line).get("payload") or {}
+                except Exception: continue
+                if m.get("type") != "message": continue
+                t = " ".join(x.get("text", "") for x in m.get("content") or [] if isinstance(x, dict)).strip()
+                if not t or t.startswith("<") or t.startswith("# AGENTS.md instructions"): continue
+                turns += 1
+                if prompt is None: prompt = " ".join(t.split())[:300]
+    return {"id": sid, "cwd": cwd, "prompt": prompt, "turns": 0 if sub else turns}
+
+codex = []
+for dp, _dirs, files in os.walk(os.path.join(croot, "sessions")):
+    for n in files:
+        if not (n.startswith("rollout-") and n.endswith(".jsonl")): continue
+        p = os.path.join(dp, n)
+        try: st = os.stat(p)
+        except Exception: continue
+        key = "%d|%d" % (st.st_size, int(st.st_mtime))
+        c = cache.get(p)
+        if not c or c.get("k") != key:
+            try: c = dict(scan_codex(p), k=key)
+            except Exception: continue
+        keep[p] = c
+        if c.get("id") and c.get("turns") and c["id"] not in clive: codex.append((c, int(st.st_mtime)))
+
+out = {}
 for folder in sys.argv[1:]:
     d = os.path.join(root, "projects", re.sub(r"[^A-Za-z0-9]", "-", folder))
     items = []
@@ -86,7 +151,11 @@ for folder in sys.argv[1:]:
         sid = n[:-6]
         if not c.get("turns") or sid in live: continue
         items.append({"id": sid, "title": c.get("title"), "prompt": c.get("prompt"), "cwd": c.get("cwd") or folder,
-                      "folder": folder, "mtime": int(st.st_mtime), "turns": c.get("turns")})
+                      "folder": folder, "mtime": int(st.st_mtime), "turns": c.get("turns"), "agent": "claude"})
+    for c, mt in codex:
+        if (c.get("cwd") or "").rstrip("/") != folder.rstrip("/"): continue
+        items.append({"id": c["id"], "title": cnames.get(c["id"]), "prompt": c.get("prompt"), "cwd": c["cwd"],
+                      "folder": folder, "mtime": mt, "turns": c["turns"], "agent": "codex"})
     out[folder] = items
 try:
     os.makedirs(os.path.dirname(cache_path), exist_ok=True)
