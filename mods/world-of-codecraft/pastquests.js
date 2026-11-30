@@ -24,6 +24,7 @@ try:
 except Exception:
     cache = {}
 live, keep = set(), {}
+now_ = time.time()
 try:
     for n in os.listdir(os.path.join(root, "sessions")):
         if not n.endswith(".json"): continue
@@ -96,7 +97,7 @@ except Exception:
     pass
 
 def scan_codex(p):
-    sid = cwd = prompt = None
+    sid = cwd = prompt = start = None
     sub = False
     turns = 0
     with open(p, "rb") as f:
@@ -104,7 +105,7 @@ def scan_codex(p):
             if sid is None and b'"session_meta"' in line:
                 try: m = json.loads(line).get("payload") or {}
                 except Exception: continue
-                sid, cwd = m.get("id") or m.get("session_id"), m.get("cwd")
+                sid, cwd, start = m.get("id") or m.get("session_id"), m.get("cwd"), m.get("timestamp")
                 sub = m.get("thread_source") not in (None, "user")
             elif b'"role":"user"' in line and b'"response_item"' in line:
                 try: m = json.loads(line).get("payload") or {}
@@ -114,7 +115,43 @@ def scan_codex(p):
                 if not t or t.startswith("<") or t.startswith("# AGENTS.md instructions"): continue
                 turns += 1
                 if prompt is None: prompt = " ".join(t.split())[:300]
-    return {"id": sid, "cwd": cwd, "prompt": prompt, "turns": 0 if sub else turns}
+    return {"id": sid, "cwd": cwd, "start": start, "prompt": prompt, "turns": 0 if sub else turns}
+
+# The lock isn't always under the run's own id, so also look at the running codex processes:
+# "codex resume <id>" names its run; a plain "codex" owns the newest run in its folder that started
+# after it did.
+procs = []  # (cwd, started) of plain codex processes
+try:
+    import subprocess
+    ps = subprocess.run(["ps", "-ax", "-o", "pid=,etime=,command="], capture_output=True, text=True, timeout=5).stdout
+    for row in ps.splitlines():
+        m = re.match(r"\s*(\d+)\s+(\S+)\s+(\S*codex)(?:\s+(.*))?$", row)
+        if not m or os.path.basename(m.group(3)) != "codex": continue
+        args = (m.group(4) or "").split()
+        if args and args[0] in ("app-server", "exec", "mcp", "mcp-server", "login", "logout", "completion"): continue
+        if len(args) >= 2 and args[0] == "resume" and not args[1].startswith("-"):
+            clive.add(args[1]); continue
+        e = m.group(2)  # [[dd-]hh:]mm:ss
+        d, _, hms = e.rpartition("-")
+        parts = [int(x) for x in hms.split(":")]
+        while len(parts) < 3: parts.insert(0, 0)
+        started = now_ - ((int(d) if d else 0) * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2])
+        pid = int(m.group(1)); cwd = None
+        try: cwd = os.readlink("/proc/%d/cwd" % pid)
+        except Exception:
+            try:
+                o = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=5).stdout
+                cwd = next((l[1:] for l in o.splitlines() if l.startswith("n")), None)
+            except Exception: pass
+        if cwd: procs.append((cwd.rstrip("/"), started))
+except Exception:
+    pass
+
+def iso_(s):
+    try:
+        import calendar
+        return calendar.timegm(time.strptime(s[:19], "%Y-%m-%dT%H:%M:%S"))
+    except Exception: return None
 
 codex = []
 for dp, _dirs, files in os.walk(os.path.join(croot, "sessions")):
@@ -129,7 +166,12 @@ for dp, _dirs, files in os.walk(os.path.join(croot, "sessions")):
             try: c = dict(scan_codex(p), k=key)
             except Exception: continue
         keep[p] = c
-        if c.get("id") and c.get("turns") and c["id"] not in clive: codex.append((c, int(st.st_mtime)))
+        if c.get("id") and c.get("turns"): codex.append((c, int(st.st_mtime)))
+# each plain codex process: the newest run in its folder started since (60 s of slack)
+for cwd, started in procs:
+    mine = [c for c, _ in codex if (c.get("cwd") or "").rstrip("/") == cwd and (iso_(c.get("start") or "") or 0) >= started - 60]
+    if mine: clive.add(max(mine, key=lambda c: iso_(c.get("start") or "") or 0)["id"])
+codex = [(c, mt) for c, mt in codex if c["id"] not in clive]
 
 out = {}
 for folder in sys.argv[1:]:
@@ -179,12 +221,23 @@ export class PastQuests {
   constructor() {
     this.data = {}; // space id -> { list, at, error }
     this.busy = new Set();
+    this.resumed = new Map(); // session id -> when it was clicked
     this.archived = new Set();
     try { this.archived = new Set(JSON.parse(localStorage.getItem("past.archived") ?? "[]")); } catch {}
   }
 
-  /** The space's past sessions (newest first), or null before the first look. */
-  of(sp) { return this.data[sp.id] ?? null; }
+  /** The space's past sessions (newest first), or null before the first look. Ones just resumed are
+   *  left out until a look sees them running, so a second click can't open the same session twice. */
+  of(sp) {
+    const d = this.data[sp.id];
+    if (!d) return null;
+    const now = Date.now();
+    for (const [id, at] of this.resumed) if (now - at > 120_000) this.resumed.delete(id);
+    return this.resumed.size ? { ...d, list: d.list.filter((x) => !this.resumed.has(x.id)) } : d;
+  }
+
+  /** Just resumed this one: hide it for a while (see `of`). */
+  resuming(id) { this.resumed.set(id, Date.now()); }
 
   isArchived(id) { return this.archived.has(id); }
 

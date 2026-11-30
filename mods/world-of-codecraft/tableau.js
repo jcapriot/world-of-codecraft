@@ -143,6 +143,7 @@ export default class Tableau {
           if (!sp.active) run("space.select", { id: sp.id });
           run("tab.new", { space: sp.id, folder: x.folder, name: clip(x.title || t("pastResumed"), 40), argv: x.agent === "codex" ? ["codex", "resume", x.id] : ["claude", "--resume", x.id] });
           this.past.setArchived(x.id, false);
+          this.past.resuming(x.id);
           this.past.stale(sp);
         })
         .child(txt("❧", 13, archived ? P.faint : P.goldLo, 700).flex_none())
