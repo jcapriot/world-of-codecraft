@@ -1,17 +1,19 @@
 // The quest menu: right-click a quest (tab) on the board. Opened as a popup with
 // props { role: "questmenu", tab, space, overlay }. Rename, reset the name, move it up or
 // down the board, mark it completed (settled: tucked under "Completed quests", still running)
-// or bring it back, close it (a second click confirms: closing ends the quest's terminals).
+// or bring it back, restart its Claude sessions in place (to pick up an update, see restart.js),
+// close it (a second click confirms: closing ends the quest's terminals).
 // ↑/↓ move, Enter runs, Esc closes.
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { spaces, run, props, closeOverlay } from "herdr";
+import { spaces, run, props, closeOverlay, agents, notify } from "herdr";
+import { claudesIn, installedClaude, restartTab } from "./restart.js";
 import { clip } from "./kit.js";
 import { t } from "./i18n.js";
 import { P, title, txt, well } from "./ui.js";
 
-export const QUEST_MENU = { width: 220, height: 262 };
+export const QUEST_MENU = { width: 240, height: 294 };
 
 export class QuestMenu {
   init(_props, cx) {
@@ -19,6 +21,29 @@ export class QuestMenu {
     this.arm = false; // "Close" was clicked once
     this.handle = cx.focus_handle();
     this.handle.focus();
+    this.claude = null; // { n, stale, from, to }: the tab's Claude sessions and how many are out of date
+    this.restarting = false;
+    const { sp, tab } = this.where();
+    if (tab && agents().some((a) => a.tab === tab.id && a.app === "claude-code")) {
+      cx.spawn(async (cx) => {
+        const [list, to] = await Promise.all([claudesIn(tab.id), installedClaude(sp?.machine ?? null)]);
+        const old = list.filter((x) => to && x.version && x.version !== to);
+        this.claude = { n: list.length, stale: old.length, from: old[0]?.version ?? null, to };
+        cx.notify();
+      });
+    }
+  }
+
+  restart(cx) {
+    const { sp, tab } = this.where();
+    if (!tab || this.restarting) return;
+    this.restarting = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await restartTab(tab.id, sp?.machine ?? null);
+      if (r.busy || r.failed) notify({ title: t("qmRestartTitle"), body: t("qmRestartNote", r), level: r.failed ? "warning" : "info" });
+      closeOverlay(props()?.overlay);
+    });
   }
 
   // The tab, live: it may have been renamed, moved or closed since the menu opened.
@@ -43,6 +68,8 @@ export class QuestMenu {
       tab.settled
         ? { key: "resume", label: t("qmResume"), cmd: "tab.unsettle", args: { id } }
         : { key: "complete", label: t("qmComplete"), cmd: "tab.settle", args: { id } },
+      ...(this.claude?.n ? [{ key: "restart", fn: true,
+        label: this.restarting ? t("qmRestarting") : this.claude.stale ? t("qmRestartUpdate", this.claude.to) : t("qmRestart") }] : []),
       { key: "close", label: this.arm ? t("qmCloseSure") : t("qmClose"), cmd: "tab.close", args: { id }, danger: true },
     ];
   }
@@ -50,6 +77,7 @@ export class QuestMenu {
   choose(it, cx) {
     if (!it) return;
     if (it.danger && !this.arm) { this.arm = true; cx.notify(); return; }
+    if (it.fn) return this.restart(cx);
     closeOverlay(props()?.overlay);
     run(it.cmd, it.args);
   }
