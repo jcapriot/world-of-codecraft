@@ -63,6 +63,9 @@ const S = {
     quotaTip: (label, acc, rem, fair, five, fiveLeft, stale) =>
       `${label} = Claude account ${acc}\n${rem}% left this week (fair in ${fair})${five != null ? `\n5-hour window: ${five}% left${fiveLeft ? ` (${fiveLeft})` : ""}` : ""}${stale ? "\nReading older than 30 min" : ""}`,
     gold: "Gold", wood: "Wood",
+    codexOut: "credits out",
+    codexTip: (rem, weekLeft, five, fiveLeft, ago, flag) =>
+      `Codex (as of its last request, ${ago} min ago)${rem != null ? `\n${rem}% left this week${weekLeft ? ` (resets in ${weekLeft})` : ""}` : ""}${five != null ? `\n5-hour window: ${five}% left${fiveLeft ? ` (${fiveLeft})` : ""}` : ""}${flag ? `\nLimit hit: ${flag.replace(/_/g, " ")}` : ""}`,
     waitingMany: (n, blocked) => `${n} ${blocked ? "waiting" : "quests to turn in"}`,
     waitingOne: (name, blocked) => `${name} ${blocked ? "is waiting" : "is done"}`,
     waitingTip: (title, blocked) => `${title} ${blocked ? "awaits your orders" : "is back from a quest"} (click: go there)`,
@@ -177,6 +180,9 @@ const S = {
     quotaTip: (label, acc, rem, fair, five, fiveLeft, stale) =>
       `${label} = compte Claude ${acc}\nIl reste ${rem} % cette semaine (foire dans ${fair})${five != null ? `\nFenêtre 5 h : ${five} % restants${fiveLeft ? ` (${fiveLeft})` : ""}` : ""}${stale ? "\nRelevé de plus de 30 min" : ""}`,
     gold: "Or", wood: "Bois",
+    codexOut: "crédits épuisés",
+    codexTip: (rem, weekLeft, five, fiveLeft, ago, flag) =>
+      `Codex (à sa dernière requête, il y a ${ago} min)${rem != null ? `\n${rem} % restant cette semaine${weekLeft ? ` (réinitialisé dans ${weekLeft})` : ""}` : ""}${five != null ? `\nFenêtre de 5 h : ${five} % restant${fiveLeft ? ` (${fiveLeft})` : ""}` : ""}${flag ? `\nLimite atteinte : ${flag.replace(/_/g, " ")}` : ""}`,
     waitingMany: (n, blocked) => `${n} ${blocked ? "attendent" : "quêtes à rendre"}`,
     waitingOne: (name, blocked) => `${name} ${blocked ? "attend" : "a fini"}`,
     waitingTip: (title, blocked) => `${title} ${blocked ? "attend tes ordres" : "revient de quête"} — clic : y aller`,

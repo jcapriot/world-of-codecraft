@@ -1,7 +1,7 @@
 // The pediment (top bar, window drag): a carved oak beam with iron straps and a gold bead.
 // Left, the crest and title in a gold cartouche. Then ornate plaques, strategy-game
 // style: Gold = Claude account A, Wood = account B (left this week, the 5-hour window under
-// it), Heroes = agents at work / in the village, Fair = the next weekly reset.
+// it), Codex (wood too: its heroes are artificers; read from Codex's own logs), Heroes = agents at work / in the village, Fair = the next weekly reset.
 // Gold, Wood and Fair are an optional cduo integration: they only appear when the quota
 // files exist (see readQuotas in kit.js); without them the header shows Heroes only. In the middle,
 // the district's banner and a parchment scroll with the district and quest. On the right,
@@ -10,7 +10,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { spaces, agents, run, props, layout, nextCommand, window as appWindow } from "herdr";
-import { VILLAGE, district, clip, heroOf, heroTitle, hourName, hhmm, isNight, readQuotas, left } from "./kit.js";
+import { VILLAGE, district, clip, heroOf, heroTitle, hourName, hhmm, isNight, readQuotas, readCodexQuota, left } from "./kit.js";
 import { P, DECO, TEXTE, bar, pic, txt, button, mark, banner } from "./ui.js";
 import { DEMO_SPACES } from "./demo.js";
 import { t, detectLang } from "./i18n.js";
@@ -47,9 +47,11 @@ export default class Fronton {
     detectLang(cx); // the system language, shared with every copy of the mod
     this.now = new Date();
     this.q = [];
+    this.codex = null; // Codex's limits (readCodexQuota)
     const tick = (cx) => {
       this.now = new Date();
       cx.spawn(async (cx) => { this.q = await readQuotas(); cx.notify(); });
+      cx.spawn(async (cx) => { this.codex = await readCodexQuota(); cx.notify(); });
     };
     tick(cx);
     cx.timer.every(60_000, tick);
@@ -74,6 +76,20 @@ export default class Fronton {
     const five = q.five ? t("five", 100 - q.five.used) : t("account", acc);
     const tip = t("quotaTip", label, acc, rem, left(q.week.resets) || "?", q.five ? 100 - q.five.used : null, q.five?.resets ? left(q.five.resets) : "", q.stale);
     return this.plaque(`res-${acc}`, icon, `${t("pct", rem)}${q.stale ? " ?" : ""}`, five, tip, rem <= 20);
+  }
+
+  /** Codex's plaque (Wood when there's no Claude account B: Codex heroes are artificers). */
+  codexPlaque() {
+    const q = this.codex;
+    if (!q || q.missing || (!q.week && !q.five)) return null;
+    const rem = q.week ? Math.max(0, 100 - q.week.used) : null;
+    const fiveRem = q.five ? Math.max(0, 100 - q.five.used) : null;
+    const main = rem != null ? t("pct", rem) : t("pct", fiveRem);
+    const sub = q.flag ? t("codexOut") : fiveRem != null && rem != null ? t("five", fiveRem) : "Codex";
+    const ago = Math.max(1, Math.round((Date.now() - q.at) / 60e3));
+    const tip = t("codexTip", rem, q.week?.resets ? left(q.week.resets) : "", fiveRem, q.five?.resets ? left(q.five.resets) : "", ago, q.flag?.kind ?? null);
+    const warn = (rem != null && rem <= 20) || (fiveRem != null && fiveRem <= 10) || Boolean(q.flag);
+    return this.plaque("res-codex", pic("ic-bois", 36, 28), main, sub, tip, warn);
   }
 
   /** The immersive-mode switch: swaps the village (big) and the terminal (below), in the same layout. */
@@ -106,6 +122,7 @@ export default class Fronton {
     const fair = resets.length ? left(Math.min(...resets)) : "";
     const gold = this.quota("A", t("gold"), pic("ic-or", 32, 24));
     const wood = this.quota("B", t("wood"), pic("ic-bois", 36, 28));
+    const codex = this.codexPlaque();
 
     const waiting = blocked.length ? blocked : done;
     let alert = null;
@@ -152,6 +169,7 @@ export default class Fronton {
             .child(txt(t("villageOf", VILLAGE), 13, P.muted, 700).line_height(1.1))))
         .when(Boolean(gold), (el) => el.child(gold))
         .when(Boolean(wood), (el) => el.child(wood))
+        .when(Boolean(codex), (el) => el.child(codex))
         .child(this.plaque("res-heros", pic("ic-heros", 26, 22), `${busy} / ${all.length}`, t("heroesAtWork"), t("heroesTip", busy, all.length)))
         .when(resets.length > 0, (el) => el.child(this.plaque("res-foire", pic("ic-sablier", 22, 28), fair || "—", t("untilFair"), t("fairTip"))))
         .child(div().flex_1().min_w(0).flex().justify_center().when(Boolean(scroll), (el) => el.child(scroll)))

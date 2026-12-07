@@ -4,7 +4,7 @@
 
 import { div, image, svg, PathBuilder, Background } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { home, readTextFile, panes, terminals, shared } from "herdr";
+import { home, readTextFile, panes, terminals, shared, exec } from "herdr";
 import { t, tbl } from "./i18n.js";
 
 export const ART = "mods/world-of-codecraft/art";
@@ -159,6 +159,62 @@ async function readQuota(acc) {
   }
 }
 export const readQuotas = () => Promise.all([readQuota("A"), readQuota("B")]);
+
+// Codex: it writes its limits into each run's log (~/.codex/sessions/**/rollout-*.jsonl) as
+// "rate_limits" on its token_count events: limit_id "codex", primary = the 5-hour window, secondary =
+// the week. The newest record in the newest logs is the reading; it only changes when Codex is used, so
+// a window whose reset has passed reads as unused. A record with rate_limit_reached_type set (e.g.
+// workspace_member_credits_depleted: "Your workspace is out of credits") newer than that reading
+// means Codex was turned away at its last request: the plaque says so until one gets through.
+const CODEX = String.raw`
+import json, os
+root = os.path.expanduser("~/.codex/sessions")
+logs = []
+for dp, _d, fs in os.walk(root):
+    for n in fs:
+        if n.startswith("rollout-") and n.endswith(".jsonl"):
+            p = os.path.join(dp, n)
+            try: logs.append((os.path.getmtime(p), p))
+            except Exception: pass
+logs.sort(reverse=True)
+best = flag = None
+for _m, p in logs[:6]:
+    with open(p, "rb") as f:
+        f.seek(0, 2); size = f.tell(); f.seek(max(0, size - 4 * 2**20))
+        data = f.read()
+    for line in data.split(b"\n"):
+        if b'"rate_limits"' not in line: continue
+        try: d = json.loads(line)
+        except Exception: continue
+        r = (d.get("payload") or {}).get("rate_limits") or {}
+        ts = d.get("timestamp") or ""
+        if r.get("primary") or r.get("secondary"):
+            if not best or ts > best[0]: best = (ts, r)
+        elif r.get("rate_limit_reached_type"):
+            if not flag or ts > flag[0]: flag = (ts, r)
+    if best: break
+print(json.dumps({"at": best and best[0], "limits": best and best[1], "flag_at": flag and flag[0], "flag": flag and flag[1].get("rate_limit_reached_type")}))
+`;
+
+/** Codex's limits on this computer, in readQuota's shape (acc "codex"), or { missing }. */
+export async function readCodexQuota() {
+  try {
+    const r = await exec("python3", ["-c", CODEX], { timeout: 20_000 });
+    const d = JSON.parse(r.stdout);
+    if (!d.limits) return { acc: "codex", missing: true };
+    const pick = (w) => {
+      if (typeof w?.used_percent !== "number") return null;
+      const resets = (w.resets_at ?? 0) * 1e3;
+      return { used: resets && resets < Date.now() ? 0 : Math.round(w.used_percent), resets, minutes: w.window_minutes };
+    };
+    const at = Date.parse(d.at);
+    const flagAt = d.flag_at ? Date.parse(d.flag_at) : 0;
+    return { acc: "codex", at, five: pick(d.limits.primary), week: pick(d.limits.secondary),
+      plan: d.limits.plan_type ?? null, flag: flagAt && flagAt >= at ? { kind: d.flag, at: flagAt } : null }; // until a request gets through
+  } catch {
+    return { acc: "codex", missing: true };
+  }
+}
 
 /** "4d 12h" (FR "4j 12h"), "3h 05", "12 min". */
 export function left(ms) {
