@@ -55,7 +55,7 @@ export function commandPanel(width, minimap, sel, anim = null) {
   return div().id("commande").relative().flex_none().w(width).h_full().bg(P.leather)
       .child(gradient("#2b1e16", "#100b0a", 165))
     .child(v_flex().absolute().left(T).right(T).top(T).bottom(T).gap(6)
-      .child(heading(t("map")))
+      .child(heading(t("map", villageName())))
       .child(div().relative().flex_none().self_start().p(5).bg("#0c0a0e").child(minimap).children(frame("fin")))
       .when(Boolean(anim), (el) => el.child(toggle(anim)))
       .child(heading(t("selected")))
@@ -67,7 +67,7 @@ export function commandPanel(width, minimap, sel, anim = null) {
 
 import { image } from "gpui-kit";
 import { agents, focused, shared, setShared, props } from "herdr";
-import { heroOf, guards, C as KC } from "./kit.js";
+import { heroOf, guards, C as KC, villageName } from "./kit.js";
 import { DEMO_SELECTED } from "./demo.js";
 import { WORLD } from "./monde-data.js";
 
@@ -90,7 +90,7 @@ export class Commande {
         if (typeof lx === "number") setShared("wocc.goto", { x: (lx / mw) * WORLD.w, at: Date.now() });
         cx.stop_propagation();
       })
-      .child(image(`${MONDE}/minicarte.png`).absolute().left(0).top(0).w(mw).h(mh))
+      .child(image(`${v.dir ?? MONDE}/minicarte.png`).absolute().left(0).top(0).w(mw).h(mh))
       .children((v.dots ?? []).map(([x, y, st]) => div().absolute().left(x * k - 2).top(Math.min(WORLD.h, Math.max(0, y)) * k - 3).size(4)
         .bg(DOT[st] ?? "#ffffff").border_1().border_color("#000000")))
       .child(div().absolute().left((v.cam / WORLD.w) * mw).top(0).w((v.vw / WORLD.w) * mw).h(mh).border_1().border_color("#ffffff"));

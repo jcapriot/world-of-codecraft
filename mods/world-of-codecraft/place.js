@@ -11,13 +11,14 @@
 // while a visible unit needs it; movement itself is a native `left`/`top` transition. Heroes whose
 // frames aren't synced yet (tools/sync_heroes.py) stand still and breathe natively.
 // Only heroes with something going on (working, blocked, done, walking) animate; resting heroes and
-// shells stand still. Resting heroes sleep in the tavern: they walk to its door, go in and aren't
+// shells stand still. Each district has its own village (kit.js villageOf: same layout, its own roofs)
+// and only the shown district's heroes are in it; a signpost lists the other districts. Resting heroes sleep in the tavern: they walk to its door, go in and aren't
 // drawn, and the sign beside it counts them by district. Nothing animates while the window isn't on screen (hidden, minimized, covered).
 
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, spaces, run, setAgentOrder, props, focused, layout, shared, setShared, window as appWindow } from "herdr";
-import { UI, C, hash, clip, heroOf, heroTitle, guards, QUEST, sky, stop, district } from "./kit.js";
+import { UI, C, hash, clip, heroOf, heroTitle, guards, QUEST, sky, stop, district, villageOf, villageDir, shownSpace, VILLAGES } from "./kit.js";
 import { WORLD, TILES, FRONTS } from "./monde-data.js";
 import { HEROES } from "./heros-data.js";
 import { SPOTS, FIRE, REST, ROAD, BUILDINGS, market, SMOKE, GLOWS, LISIERE, TAVERN } from "./lieux.js";
@@ -318,35 +319,50 @@ export default class Place {
 
   // ---------------------------------------------------------------- world parts
 
-  /** The sign beside the tavern: who sleeps inside, by district (click a row: its latest hero). */
+  /** The sign beside the tavern: who sleeps inside (click a name: that hero). */
   tavernSign(inside) {
     if (!inside.length) return [];
-    const sps = spaces();
-    const by = new Map();
-    for (const u of inside) {
-      const k = u.a.space ?? "";
-      if (!by.has(k)) by.set(k, []);
-      by.get(k).push(u);
-    }
-    const rows = [...by.entries()]
-      .map(([id, us]) => ({ id, us, sp: sps.find((s) => s.id === id) ?? null }))
-      .sort((p, q) => (p.sp?.index ?? 99) - (q.sp?.index ?? 99));
+    const MAX = 6;
+    const us = [...inside].sort((p, q) => (q.a.seq ?? 0) - (p.a.seq ?? 0));
     const [x, y] = TAVERN.sign;
     return [v_flex().id("enseigne").absolute().left(x - 70).top(y).w(140).p(4).gap(1).rounded(3)
       .bg(C.parch).border_2().border_color(C.woodDark).shadow_md()
       .on_mouse_down("left", stop)
       .child(div().font_family(UI).text_size(13).text_color(C.woodDark).text_center().child(`${BUILDINGS.taverne.nom} · zZ ${inside.length}`))
-      .children(rows.map(({ id, us, sp }) => {
-        const d = sp ? district(sp) : null;
-        const names = us.map((u) => `${heroTitle(u.h)} · ${u.a.tab_name ?? ""}`).join("\n");
-        const latest = [...us].sort((p, q) => (q.a.seq ?? 0) - (p.a.seq ?? 0))[0];
-        return h_flex().id(`enseigne-${id}`).gap(4).items_center().px(3).rounded(2).cursor_pointer()
-          .hover((e) => e.bg("#00000018"))
-          .tooltip(`${d?.titre ?? ""}\n${names}`)
-          .on_click(() => { if (!latest.a.demoHero) run("agent.focus", { terminal: latest.a.address }); })
-          .child(div().size(9).flex_none().rounded(2).bg(d?.color ?? C.woodDark).border_1().border_color("#000000"))
-          .child(div().flex_1().overflow_hidden().whitespace_nowrap().font_family(UI).text_size(12).text_color(C.ink).child(d ? `${d.num} · ${clip(d.nom, 12)}` : "?"))
-          .child(div().flex_none().font_family(UI).text_size(12).text_color(C.inkSoft).child(`zZ ${us.length}`));
+      .children(us.slice(0, MAX).map((u) => h_flex().id(`enseigne-${u.a.address}`).px(3).rounded(2).cursor_pointer()
+        .hover((e) => e.bg("#00000018"))
+        .tooltip(`${heroTitle(u.h)} (${u.h.prog})\n${u.a.tab_name ?? ""}`)
+        .on_click(() => { if (!u.a.demoHero) run("agent.focus", { terminal: u.a.address }); })
+        .child(div().flex_1().overflow_hidden().whitespace_nowrap().font_family(UI).text_size(12).text_color(C.ink)
+          .child(clip(u.a.tab_name && !/^\d+$/.test(u.a.tab_name) ? u.a.tab_name : heroTitle(u.h), 20)))))
+      .when(us.length > MAX, (e) => e.child(div().font_family(UI).text_size(11).text_color(C.inkSoft).text_center().child(tr("tavernMore", us.length - MAX))))];
+  }
+
+  /** The signpost (top right of the view): the other districts with heroes, by status; click to go there. */
+  roadSign(cur, list) {
+    if (!cur) return [];
+    const DOTS = [["blocked", "#e5685a"], ["done", C.goldLight], ["working", "#7dff6a"], ["idle", "#cfc8da"]];
+    const rows = spaces().filter((sp) => sp.id !== cur.id)
+      .map((sp) => ({ sp, as: list.filter((a) => a.space === sp.id) }))
+      .filter((r) => r.as.length);
+    if (!rows.length) return [];
+    return [v_flex().id("poteau").absolute().right(8).top(8).w(190).p(4).gap(1).rounded(3)
+      .bg("#1b1420dd").border_2().border_color(C.woodDark)
+      .on_mouse_down("left", stop)
+      .child(div().font_family(UI).text_size(12).text_color(C.goldLight).child(tr("otherVillages")))
+      .children(rows.map(({ sp, as }) => {
+        const d = district(sp);
+        const v = VILLAGES[villageOf(sp.id)];
+        return h_flex().id(`poteau-${sp.id}`).gap(4).items_center().px(3).rounded(2).cursor_pointer()
+          .hover((e) => e.bg("#ffffff14"))
+          .tooltip(tr("roadTip", d.titre, v, as.length))
+          .on_click(() => run("space.select", { id: sp.id }))
+          .child(div().size(9).flex_none().rounded(2).bg(d.color).border_1().border_color("#000000"))
+          .child(div().flex_1().overflow_hidden().whitespace_nowrap().font_family(UI).text_size(12).text_color(sp.status === "blocked" ? "#ff9a8a" : "#efe6d2").child(`${d.num} · ${clip(d.nom, 14)}`))
+          .children(DOTS.map(([st, col]) => [st, col, as.filter((a) => a.status === st).length]).filter(([, , n]) => n).map(([st, col, n]) =>
+            h_flex().flex_none().gap(2).items_center()
+              .child(div().size(6).rounded_full().bg(col))
+              .child(div().font_family(UI).text_size(11).text_color("#efe6d2").child(String(n)))));
       }))];
   }
 
@@ -387,8 +403,8 @@ export default class Place {
   /** A front cut-out (the object's own baked pixels), crossfaded like the world. */
   front(f, nightK) {
     let el = div().absolute().left(f.x).top(f.y).w(f.w).h(f.h);
-    if (nightK < 1) el = el.child(image(`${MONDE}/avant-${f.key}-jour.png`).absolute().left(0).top(0).w(f.w).h(f.h));
-    if (nightK > 0) el = el.child(image(`${MONDE}/avant-${f.key}-nuit.png`).absolute().left(0).top(0).w(f.w).h(f.h).opacity(nightK));
+    if (nightK < 1) el = el.child(image(`${this.dir}/avant-${f.key}-jour.png`).absolute().left(0).top(0).w(f.w).h(f.h));
+    if (nightK > 0) el = el.child(image(`${this.dir}/avant-${f.key}-nuit.png`).absolute().left(0).top(0).w(f.w).h(f.h).opacity(nightK));
     return el;
   }
 
@@ -405,7 +421,7 @@ export default class Place {
       if (typeof g.y === "number") this.camY = g.y;
       this.manual = true;
     }
-    const view = { cam: Math.round(this.cam(vw)), vw: Math.round(vw), dots: units.map((u) => [Math.round(u.x / 8) * 8, Math.round(u.y / 8) * 8, u.a.status]) };
+    const view = { dir: this.dir, cam: Math.round(this.cam(vw)), vw: Math.round(vw), dots: units.map((u) => [Math.round(u.x / 8) * 8, Math.round(u.y / 8) * 8, u.a.status]) };
     const key = JSON.stringify(view);
     const now = Date.now();
     if (key !== this.viewKey && now - (this.viewAt ?? 0) > 300) { this.viewKey = key; this.viewAt = now; setShared("wocc.view", view); }
@@ -423,7 +439,7 @@ export default class Place {
         if (typeof lx === "number") { this.camX = (lx / mw) * WORLD.w - vw / 2; this.manual = true; cx.notify(); }
         cx.stop_propagation();
       })
-      .child(image(`${MONDE}/minicarte.png`).absolute().left(0).top(0).w(mw).h(mh))
+      .child(image(`${this.dir}/minicarte.png`).absolute().left(0).top(0).w(mw).h(mh))
       .children(units.map((u) => {
         let d = div().absolute().left(u.x * k - 2).top(u.y * k - 3).size(4).bg(col[u.a.status] ?? "#ffffff").border_1().border_color("#000000");
         if (u.a.status === "blocked") d = d.when(this.live, (e) => e.loop("opacity", { from: 0.2, to: 1, period: 420 }));
@@ -508,9 +524,14 @@ export default class Place {
     } else if (shared("wocc.lang") || Date.now() - this.born > 4000) this.watch(list); // chronicle once the language is known
     const order = [...list].sort((a, b) => RANK[a.status] - RANK[b.status] || b.seq - a.seq);
     if (!props()?.demo) setAgentOrder(order.map((a) => a.address));
-    const gs = guards().slice(0, 4).map((p) => ({ address: p.terminal, pane: p.pane, guard: true, status: "garde", program: p.program, tab_name: p.title, focused: p.focused }));
-    this.act.watch(cx, order, this.hidden(), !this.live);
-    let units = this.units([...order, ...gs], t);
+    // the shown district's village: its heroes and shells only (the chronicle above still hears everyone)
+    const cur = props()?.demo ? null : shownSpace();
+    this.dir = props()?.demo ? MONDE : villageDir(villageOf(cur?.id));
+    const curTabs = new Set((cur?.tabs ?? []).map((tb) => tb.id));
+    const here = cur ? order.filter((a) => a.space === cur.id) : order;
+    const gs = guards().filter((p) => !cur || curTabs.has(p.tab)).slice(0, 4).map((p) => ({ address: p.terminal, pane: p.pane, guard: true, status: "garde", program: p.program, tab_name: p.title, focused: p.focused }));
+    this.act.watch(cx, here, this.hidden(), !this.live);
+    let units = this.units([...here, ...gs], t);
 
     // the selected unit = the focused agent (or the focused shell)
     const f = focused();
@@ -547,7 +568,7 @@ export default class Place {
     // depth: units by feet y (+3, like the compositor), front cut-outs above the units behind them
     const things = units.map((u) => ({ z: u.y + 3, el: this.unit(u, u === sel, nightHeroes, t, u.animate) }));
     for (const u of units) { const c = this.act.creature(u, nightHeroes); if (c) things.push(c); }
-    const working = list.filter((a) => a.status === "working").length;
+    const working = here.filter((a) => a.status === "working").length;
     this.amb.watch(cx, this.live && !hidden, { phase: sk.phase });
     const life = this.live ? this.amb.things(nightHeroes, sk.phase, working) : [];
     things.push(...life);
@@ -575,8 +596,8 @@ export default class Place {
       .transition("left", glide).transition("top", glide);
     const world = layer("monde")
       .when(imm, (el) => el.children(band("nord", -EXT.nord)).children(band("sud", WORLD.h)))
-      .children(TILES.map((tl) => image(`${MONDE}/jour-${tl.k}.png`).absolute().left(tl.x).top(0).w(tl.w).h(WORLD.h)))
-      .when(nightK > 0, (el) => el.children(TILES.map((tl) => image(`${MONDE}/nuit-${tl.k}.png`).absolute().left(tl.x).top(0).w(tl.w).h(WORLD.h).opacity(nightK))))
+      .children(TILES.map((tl) => image(`${this.dir}/jour-${tl.k}.png`).absolute().left(tl.x).top(0).w(tl.w).h(WORLD.h)))
+      .when(nightK > 0, (el) => el.children(TILES.map((tl) => image(`${this.dir}/nuit-${tl.k}.png`).absolute().left(tl.x).top(0).w(tl.w).h(WORLD.h).opacity(nightK))))
       .children(this.glows(nightK))
       .children(this.hitboxes())
       .children(things.map((th) => th.el))
@@ -613,6 +634,7 @@ export default class Place {
         .on_mouse_up("left", (_e, cx) => { if (this.drag) { this.drag = null; cx.notify(); } })
         .on_hover((over, cx) => { if (!over && this.drag) { this.drag = null; cx.notify(); } })
         .child(world)
-        .child(this.chronicle()));
+        .child(this.chronicle())
+        .children(this.roadSign(cur, list)));
   }
 }

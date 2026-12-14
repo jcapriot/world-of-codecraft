@@ -5,3 +5,4 @@ mods/world-of-codecraft/gpui-kit.d.ts
 mods/world-of-codecraft/jsconfig.json
 tools/village-art/assets/
 tools/village-art/.venv/
+tools/village-art/villages/

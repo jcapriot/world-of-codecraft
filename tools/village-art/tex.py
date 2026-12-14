@@ -154,8 +154,12 @@ def t_water(P, n, p, lv):
 
 # ---------------------------------------------------------------- palette (global ids)
 PAL = {}
-def M(i, *a, **k):
-    PAL[i] = Mat(*a, **k); return i
+# ROOFS='{"5": "#2f8a8a", ...}' recolours palette entries by id (tools/bake_villages.py: one roof colour per
+# building per village). Only the base colour changes; the ramp, texture and lighting rules stay.
+import json as _json, os as _os
+ROOFS = _json.loads(_os.environ.get('ROOFS') or '{}')
+def M(i, base, *a, **k):
+    PAL[i] = Mat(ROOFS.get(str(i), base), *a, **k); return i
 
 STONE   = M(1, '#9a8f86', t_stone, params={'moss': 40}, hs=26)
 STONE_D = M(2, '#6f6875', t_stone, params={'ch': 7, 'bl': 12, 'moss': 40}, hs=24)

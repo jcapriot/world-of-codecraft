@@ -4,13 +4,44 @@
 
 import { div, image, svg, PathBuilder, Background } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { home, readTextFile, panes, terminals, shared, exec } from "herdr";
+import { home, readTextFile, panes, terminals, shared, exec, spaces } from "herdr";
 import { t, tbl } from "./i18n.js";
 
 export const ART = "mods/world-of-codecraft/art";
 export const TITLE = "Cinzel"; // Roman capitals, headings only (fonts/, OFL)
 export const UI = "Alegreya Sans"; // sturdy humanist text, everything else (fonts/, OFL)
 export const VILLAGE = "Valbrume";
+
+// ------------------------------------------------------------------ district villages
+
+/** One village per district: the same layout, each building's roof in its own colour
+ *  (tools/bake_villages.py). Village 0 is art/monde itself, village n art/monde/v<n>. */
+export const VILLAGES = ["Valbrume", "Corbelle", "Hautegrive", "Miremont", "Ormeval", "Brisecombe", "Clairfonds"];
+const VKEY = "wocc.villages";
+export const villageDir = (n) => (n ? `mods/world-of-codecraft/art/monde/v${n}` : "mods/world-of-codecraft/art/monde");
+
+/** A district's village (kept in localStorage): new districts, in board order, get the least used one. */
+export function villageOf(spaceId) {
+  if (!spaceId) return 0;
+  let m;
+  try { m = JSON.parse(localStorage.getItem(VKEY) ?? "{}") ?? {}; } catch { m = {}; }
+  if (!(m[spaceId] >= 0 && m[spaceId] < VILLAGES.length)) {
+    const sps = spaces();
+    const live = new Set(sps.map((s) => s.id));
+    const todo = [...sps.map((s) => s.id).filter((id) => !(m[id] >= 0 && m[id] < VILLAGES.length)), ...(live.has(spaceId) ? [] : [spaceId])];
+    for (const id of todo) {
+      const used = VILLAGES.map((_, n) => Object.entries(m).filter(([k, v]) => v === n && live.has(k)).length);
+      m[id] = used.indexOf(Math.min(...used));
+    }
+    try { localStorage.setItem(VKEY, JSON.stringify(m)); } catch {}
+  }
+  return m[spaceId];
+}
+
+/** The shown district (null: none). */
+export const shownSpace = () => spaces().find((s) => s.active) ?? null;
+/** The name of the shown district's village. */
+export const villageName = () => VILLAGES[villageOf(shownSpace()?.id)] ?? VILLAGE;
 
 export const C = {
   wood: "#7a4e2a", woodLight: "#a8693a", woodPale: "#c98b52", woodDark: "#4a2e17", woodInk: "#2a1a0e",
