@@ -8,6 +8,7 @@ import compose as C
 from engine import over, vnoise2, hash3, BAYER, hx, ramp
 from extras import ground_tex, DR, WR
 
+import layout as LY
 A = 'assets/'
 META = json.load(open(A + 'meta.json'))
 W, H = 3000, 400
@@ -22,20 +23,31 @@ def ground():
     x, y = s2w(u + 0.5, v + 0.5)
     nz = (vnoise2(x, y, 6, 51) - 0.5) * 5 + (vnoise2(x, y, 2.5, 52) - 0.5) * 2
     kind = np.zeros((H, W), int)
-    paths = [[(0, 330), (200, 320), (420, 372), (640, 345), (900, 330), (1060, 360)],
-             [(1060, 360), (1350, 380), (1500, 372)],
-             [(1720, 360), (1900, 350), (2150, 372), (2330, 340), (2560, 330), (2700, 300)],
-             [(860, 260), (900, 140), (950, 0)], [(1650, 250), (1700, 120), (1760, 0)], [(2350, 280), (2420, 150), (2460, 0)]]
+    if LY.L["seed"] is None:  # Valbrume as approved
+        paths = [[(0, 330), (200, 320), (420, 372), (640, 345), (900, 330), (1060, 360)],
+                 [(1060, 360), (1350, 380), (1500, 372)],
+                 [(1720, 360), (1900, 350), (2150, 372), (2330, 340), (2560, 330), (2700, 300)],
+                 [(860, 260), (900, 140), (950, 0)], [(1650, 250), (1700, 120), (1760, 0)], [(2350, 280), (2420, 150), (2460, 0)]]
+    else:  # the whole road, and the forest paths behind the forge, tavern and barracks wherever they are
+        paths = [LY.L["road"]]
+        for (name, pts) in (("forge", [(860, 260), (900, 140), (950, 0)]), ("tavern", [(1650, 250), (1700, 120), (1760, 0)]),
+                            ("barracks", [(2350, 280), (2420, 150), (2460, 0)])):
+            du, dv = LY.delta(name)
+            paths.append([(u + du, v + dv) for (u, v) in pts[:-1]] + [(pts[-1][0] + du, 0)])
+    if LY.L["seed"] is not None:  # new layouts: the fields first, so the road runs over them, never through
+        for (fu, fv, a_, b_) in ((150, 380, 80, 48), (330, 400, 60, 36), (40, 300, 40, 30)):
+            fx, fy = s2w(*LY.at('barn', fu, fv))
+            kind = np.where((np.abs(x - fx) < a_) & (np.abs(y - fy) < b_), 4, kind)
     for p in paths:
         pw = [s2w(*q) for q in p]
         for a, b in zip(pw[:-1], pw[1:]):
             d = C.seg_dist(x, y, a, b)
             kind = np.where(d + nz < 17, 1, kind)
-    cx, cy = s2w(1560, 350)
+    cx, cy = s2w(*LY.at('plaza', 1560, 350))
     sq = np.maximum(np.abs(x - cx) / 170, np.abs(y - cy) / 120)
     kind = np.where(sq + nz / 60 < 1, 2, kind)
-    for (fu, fv, a_, b_) in ((150, 380, 80, 48), (330, 400, 60, 36), (40, 300, 40, 30)):
-        fx, fy = s2w(fu, fv)
+    for (fu, fv, a_, b_) in ((150, 380, 80, 48), (330, 400, 60, 36), (40, 300, 40, 30)) if LY.L["seed"] is None else ():
+        fx, fy = s2w(*LY.at('barn', fu, fv))
         kind = np.where((np.abs(x - fx) < a_) & (np.abs(y - fy) < b_), 4, kind)
     rx, _ = s2w(2780, 400)
     xr = rx + np.sin(y / 60) * 12
@@ -143,30 +155,48 @@ def compose(night=False, objects=None, effects=None):
 def scene():
     O = []
     def b(name, u, v, dp=30, **extra): O.append(('b-' + name, u, v, dp, extra))
-    rng = np.random.default_rng(4)
-    keep_out = [(30, 330, 60, 260), (380, 720, 0, 400), (700, 980, 60, 230), (1050, 1500, 0, 320), (1420, 1760, 40, 260), (1800, 2250, 0, 330), (2220, 2700, 30, 290)]
+    rng = np.random.default_rng(LY.seed())
+    moved_ = LY.L["seed"] is not None
+    keep_out = []
+    for name, (a, b_, c, d) in zip(LY.BASE, [(30, 330, 60, 260), (380, 720, 0, 400), (700, 980, 60, 230), (1050, 1500, 0, 320), (1420, 1760, 40, 260), (1800, 2250, 0, 330), (2220, 2700, 30, 290)]):
+        du, dv = LY.delta(name)
+        keep_out.append((a + du, b_ + du, c + dv, d + dv))
     placed = []
     for k in range(600):
         u = int(rng.integers(-30, W + 30)); v = int(rng.integers(10, 175))
         if any(a <= u <= b_ and c <= v + 40 <= d for (a, b_, c, d) in keep_out): continue
+        if moved_ and any(f[0] - 10 <= u <= f[1] + 10 and f[2] <= v + 40 <= f[3] + 30 for f in LY.L["footprints"].values()): continue
         if any(abs(u - pu) < 40 and abs(v - pv) < 18 for pu, pv in placed): continue
         placed.append((u, v))
         b(['tree-pine', 'tree-pine', 'tree-oak', 'tree-pine', 'tree-autumn'][k % 5], u, v, 6)
-    b('barn', 180, 230)
-    b('magetower', 560, 348, 30)
-    b('forge', 860, 215)
-    b('townhall', 1280, 290, 60)
-    b('tavern', 1610, 245)
-    b('temple', 2030, 292, 45)
-    b('barracks', 2470, 262)
-    b('well', 1470, 390, 10); b('noticeboard', 1060, 380, 6); b('campfire', 1598, 352, 4)
-    b('stall-red', 1730, 395, 10); b('stall-blue', 1860, 390, 10); b('stall-green', 960, 400, 10)
+    def bl(name, u, v, dp=30): b(name, *LY.at(name, u, v), dp)  # moves with its building (layout.py)
+    bl('barn', 180, 230)
+    bl('magetower', 560, 348, 30)
+    bl('forge', 860, 215)
+    bl('townhall', 1280, 290, 60)
+    bl('tavern', 1610, 245)
+    bl('temple', 2030, 292, 45)
+    bl('barracks', 2470, 262)
+    bl('well', 1470, 390, 10); bl('noticeboard', 1060, 380, 6); bl('campfire', 1598, 352, 4)
+    bl('stall-red', 1730, 395, 10); bl('stall-blue', 1860, 390, 10); bl('stall-green', 960, 400, 10)
+    moved = LY.L["seed"] is not None
+    plaza = LY.at('plaza', 1560, 350)
     for (t, u, v) in (('tree-oak', 2960, 395), ('tree-oak', 2900, 260), ('tree-autumn', 760, 398), ('bush', 2250, 380), ('bush', 2600, 395),
                       ('bush', 390, 270), ('rocks', 2400, 385), ('rocks', 700, 390), ('tree-oak', 1800, 300), ('bush', 2700, 250), ('tree-pine', 2990, 330),
                       ('rocks', 2650, 230), ('tree-autumn', 2860, 170)):
+        # in a new layout, drop the ones a building, the plaza or the stalls now stand on
+        if moved and (any(a <= u <= b_ and c <= v + 40 <= d for (a, b_, c, d) in keep_out)
+                      or any(f[0] - 20 <= u <= f[1] + 20 and f[2] <= v <= f[3] + 40 for f in LY.L["footprints"].values())
+                      or abs(v - LY.road_y(u)) < 30
+                      or (abs(u - plaza[0]) < 330 and abs(v - plaza[1]) < 80)
+                      or any(abs(u - LY.at('plaza', su, 0)[0]) < 60 and v > 340 for su in (960, 1060))):
+            continue
         b(t, u, v, 8)
     for k in range(5):
-        b('fence-x', 60 + k * 44, 318 + k * 22, 2)
+        fu, fv = LY.at('barn', 60 + k * 44, 318 + k * 22)
+        if moved and (abs(fv - LY.road_y(fu)) < 26 or any(f[0] <= fu <= f[1] and f[2] <= fv <= f[3] + 20 for f in LY.L["footprints"].values())):
+            continue  # no fence across the road or into a building
+        b('fence-x', fu, fv, 2)
     E = []
     def hero(name, u, v, state):
         extra = {'under': [], 'above': []}

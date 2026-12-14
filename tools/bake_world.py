@@ -80,6 +80,9 @@ mini = Image.fromarray(day).resize((448, 60), Image.LANCZOS)
 mini.save(os.path.join(OUT, "minicarte.png"), optimize=True)
 
 if VILLAGE:
+    import layout as LY
+    with open(os.path.join(ART, "village.json"), "w") as f:
+        json.dump({"layout": LY.L, "fronts": fronts}, f)
     print("ok", len(tiles), "tiles,", len(fronts), "fronts ->", OUT)
     sys.exit(0)
 with open(os.path.join(MOD, "monde-data.js"), "w") as f:

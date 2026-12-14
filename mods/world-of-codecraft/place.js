@@ -19,9 +19,10 @@ import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, spaces, run, setAgentOrder, props, focused, layout, shared, setShared, window as appWindow } from "herdr";
 import { UI, C, hash, clip, heroOf, heroTitle, guards, QUEST, sky, stop, district, villageOf, villageDir, shownSpace, VILLAGES } from "./kit.js";
-import { WORLD, TILES, FRONTS } from "./monde-data.js";
+import { WORLD, TILES } from "./monde-data.js";
+import { village, route } from "./villages.js";
 import { HEROES } from "./heros-data.js";
-import { SPOTS, FIRE, REST, ROAD, BUILDINGS, market, SMOKE, GLOWS, LISIERE, TAVERN } from "./lieux.js";
+import { BUILDINGS, market } from "./lieux.js";
 import { t as tr, detectLang } from "./i18n.js";
 import { Activites } from "./activite.js";
 import { Ambiance, behind } from "./ambiance.js";
@@ -55,33 +56,6 @@ const placeName = (cls) => BUILDINGS[WORK[cls]]?.nom ?? market();
 // ------------------------------------------------------------------ the road
 
 const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-const ROAD_S = ROAD.reduce((acc, p, i) => (acc.push(i ? acc[i - 1] + dist(ROAD[i - 1], p) : 0), acc), []);
-
-/** The closest point of the road to p: { p, s (arc length), i (segment) }. */
-function onRoad(p) {
-  let best = null;
-  for (let i = 0; i < ROAD.length - 1; i++) {
-    const a = ROAD[i], b = ROAD[i + 1];
-    const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
-    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2));
-    const q = [a[0] + t * dx, a[1] + t * dy];
-    const d = dist(p, q);
-    if (!best || d < best.d) best = { d, p: q, s: ROAD_S[i] + t * Math.sqrt(L2), i };
-  }
-  return best;
-}
-
-/** Points from a to b: straight when close, else onto the road, along it, and off it. */
-function route(a, b) {
-  if (dist(a, b) < 170) return [a, b];
-  const ra = onRoad(a), rb = onRoad(b);
-  const pts = [a, ra.p];
-  if (ra.s < rb.s) for (let i = ra.i + 1; i <= rb.i; i++) pts.push(ROAD[i]);
-  else for (let i = ra.i; i > rb.i; i--) pts.push(ROAD[i]);
-  pts.push(rb.p, b);
-  return pts.filter((p, i) => i === 0 || dist(p, pts[i - 1]) > 2);
-}
-
 /** Walk anim for a step: towards the viewer = walk_dl (mirrored: walk_dr), away = walk_ur (walk_ul). */
 const walkAnim = (dx, dy) => (dy > 0 || (dy === 0 && dx < 0) ? (dx <= 0 ? "walk_dl" : "walk_dr") : (dx >= 0 ? "walk_ur" : "walk_ul"));
 
@@ -89,6 +63,7 @@ export default class Place {
   init(_p, cx) {
     detectLang(cx);
     this.born = Date.now();
+    this.V = village(0); // the shown district's village (render picks it)
     this.gotoAt = shared("wocc.goto")?.at; // ignore a minimap click left over from an earlier session
     this.w = 1400;
     this.camX = null;
@@ -161,9 +136,9 @@ export default class Place {
     const goals = new Map();
     const want = list.map((a) => {
       const h = a.demoHero ? { ...heroOf(a.address, a.program), race: RACE_FR[a.demoHero.split("-")[0]], cls: CLS_FR[a.demoHero.split("-")[1]] } : heroOf(a.address, a.program);
-      const scout = a.status === "working" && this.act.scene(a.address) === "eclaire" && LISIERE[WORK[h.cls]];
+      const scout = a.status === "working" && this.act.scene(a.address) === "eclaire" && this.V.lisiere[WORK[h.cls]];
       const group = a.status === "idle" ? "repos" : scout ? `lisiere-${WORK[h.cls]}` : WORK[h.cls];
-      return { a, h, group, spots: group === "repos" ? REST : scout ? LISIERE[WORK[h.cls]] : SPOTS[group] };
+      return { a, h, group, spots: group === "repos" ? [this.V.tavern.door] : scout ? this.V.lisiere[WORK[h.cls]] : this.V.spots[group] };
     });
     // keep a unit on its current spot when it stays in the same group (no shuffling)
     for (const u of want) {
@@ -173,7 +148,7 @@ export default class Place {
     }
     for (const u of want) {
       if (goals.has(u.a.address)) continue;
-      if (u.group === "repos") { goals.set(u.a.address, TAVERN.door); continue; } // everyone goes in by the one door
+      if (u.group === "repos") { goals.set(u.a.address, this.V.tavern.door); continue; } // everyone goes in by the one door
       let g = u.spots.find((p) => !taken.has(p.join()));
       if (!g) { const k = taken.size; const base = u.spots[k % u.spots.length]; g = [base[0] + 18 * (1 + Math.floor(k / u.spots.length)), base[1] + 6]; }
       taken.add(g.join());
@@ -191,7 +166,7 @@ export default class Place {
       else if (m.goal.join() !== goal.join()) {
         const here = this.pos(m, t);
         const speed = HEROES[`${RACE_EN[u.h.race]}-${CLS_EN[u.h.cls]}`]?.speed ?? 42;
-        const pts = route([here.x, here.y], goal);
+        const pts = route(this.V, [here.x, here.y], goal);
         m.legs = [];
         let t0 = t;
         for (let i = 1; i < pts.length; i++) {
@@ -324,7 +299,7 @@ export default class Place {
     if (!inside.length) return [];
     const MAX = 6;
     const us = [...inside].sort((p, q) => (q.a.seq ?? 0) - (p.a.seq ?? 0));
-    const [x, y] = TAVERN.sign;
+    const [x, y] = this.V.tavern.sign;
     return [v_flex().id("enseigne").absolute().left(x - 70).top(y).w(140).p(4).gap(1).rounded(3)
       .bg(C.parch).border_2().border_color(C.woodDark).shadow_md()
       .on_mouse_down("left", stop)
@@ -369,7 +344,7 @@ export default class Place {
   smoke() {
     const out = [];
     if (!this.live) return out;
-    SMOKE.forEach(([sx, sy], n) => {
+    this.V.smoke.forEach(([sx, sy], n) => {
       for (let k = 0; k < 3; k++) {
         const x0 = sx - 4, y0 = sy - 8, p = 2800 + k * 520 + n * 130;
         out.push(div().absolute().left(x0).top(y0).size(7 + k * 2).rounded_full().bg(k === 1 ? "#b9b4bfbb" : "#d8d4dcbb")
@@ -383,7 +358,7 @@ export default class Place {
 
   glows(nightK) {
     if (nightK <= 0) return [];
-    return GLOWS.map((g) => {
+    return this.V.glows.map((g) => {
       const s = g.size;
       return div().absolute().left(g.at[0] - s / 2).top(g.at[1] - s / 2).size(s).rounded_full().bg(`${g.color}22`)
         .opacity(nightK).when(this.live, (e) => e.loop("opacity", { from: 0.35 * nightK, to: nightK, period: g.period }));
@@ -391,7 +366,7 @@ export default class Place {
   }
 
   hitboxes() {
-    return Object.entries(BUILDINGS).map(([k, b]) => {
+    return Object.entries(this.V.buildings).map(([k, b]) => {
       const r = RECRUIT[k];
       let el = div().id(`bat-${k}`).absolute().left(b.box[0]).top(b.box[1]).w(b.box[2]).h(b.box[3])
         .tooltip(r ? tr("recruitTip", b.nom, r.what) : b.nom);
@@ -527,6 +502,7 @@ export default class Place {
     // the shown district's village: its heroes and shells only (the chronicle above still hears everyone)
     const cur = props()?.demo ? null : shownSpace();
     this.dir = props()?.demo ? MONDE : villageDir(villageOf(cur?.id));
+    this.V = village(props()?.demo ? 0 : villageOf(cur?.id)); // its road, spots, boxes, door, chimneys...
     const curTabs = new Set((cur?.tabs ?? []).map((tb) => tb.id));
     const here = cur ? order.filter((a) => a.space === cur.id) : order;
     const gs = guards().filter((p) => !cur || curTabs.has(p.tab)).slice(0, 4).map((p) => ({ address: p.terminal, pane: p.pane, guard: true, status: "garde", program: p.program, tab_name: p.title, focused: p.focused }));
@@ -569,16 +545,16 @@ export default class Place {
     const things = units.map((u) => ({ z: u.y + 3, el: this.unit(u, u === sel, nightHeroes, t, u.animate) }));
     for (const u of units) { const c = this.act.creature(u, nightHeroes); if (c) things.push(c); }
     const working = here.filter((a) => a.status === "working").length;
-    this.amb.watch(cx, this.live && !hidden, { phase: sk.phase });
+    this.amb.watch(cx, this.live && !hidden, { phase: sk.phase, V: this.V });
     const life = this.live ? this.amb.things(nightHeroes, sk.phase, working) : [];
     things.push(...life);
-    for (const fr of FRONTS) {
+    for (const fr of this.V.fronts) {
       const over = units.some((u) => {
         const an = this.anim(u);
         const x0 = u.x - an.info.ax, y0 = u.y - an.info.ay;
         return u.y + 3 < fr.z && x0 < fr.x + fr.w && x0 + an.info.w > fr.x && y0 < fr.y + fr.h && u.y > fr.y;
       });
-      const walkerBehind = life.some((th) => th.box && behind(th.box).includes(fr));
+      const walkerBehind = life.some((th) => th.box && behind(th.box, this.V.fronts).includes(fr));
       if (over || walkerBehind) things.push({ z: fr.z, el: this.front(fr, nightK) });
     }
     things.sort((p, q) => p.z - q.z);

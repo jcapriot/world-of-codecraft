@@ -13,7 +13,6 @@ import { div, image, svg } from "gpui-kit";
 import { window as appWindow } from "herdr";
 import { readQuotas, left as timeLeft } from "./kit.js";
 import { CREATURES } from "./creatures-data.js";
-import { FRONTS } from "./monde-data.js";
 import { t as tr } from "./i18n.js";
 
 const CRE = "mods/world-of-codecraft/art/creatures";
@@ -21,11 +20,12 @@ const ART = "mods/world-of-codecraft/art";
 const TICK = 1000;
 
 const day = (ph) => ph === "jour" || ph === "aube" || ph === "crepuscule";
+// villagers walk their village's road (villages.js walkers: stops in front of the road, never in a building)
 const WALKERS = [
-  { id: "paysanne", when: (ph) => day(ph), speed: 20, route: [[1010, 368], [1215, 340], [1360, 382], [1500, 374], [1735, 366]] },
-  { id: "fermier", when: (ph) => day(ph), speed: 16, route: [[80, 332], [210, 322], [330, 348], [430, 374], [560, 356]] },
-  { id: "marchand", when: (ph, working) => day(ph) && working >= 2, speed: 14, route: [[1760, 360], [1900, 352], [2040, 372], [2160, 374]] },
-  { id: "garde", when: (ph) => !day(ph) || ph === "crepuscule", speed: 15, lantern: true, route: [[1215, 340], [1400, 384], [1610, 394], [1735, 366]] },
+  { id: "paysanne", when: (ph) => day(ph), speed: 20 },
+  { id: "fermier", when: (ph) => day(ph), speed: 16 },
+  { id: "marchand", when: (ph, working) => day(ph) && working >= 2, speed: 14 },
+  { id: "garde", when: (ph) => !day(ph) || ph === "crepuscule", speed: 15, lantern: true },
 ];
 const HENS = [[195, 270, 2600], [229, 278, 3100], [166, 282, 3700]];
 const CAT = [1626, 290];
@@ -42,8 +42,8 @@ const at = (leg, now) => {
 };
 
 /** The front cut-outs a sprite box is behind (drawn again above it): the same test as for heroes. */
-export function behind(b) {
-  return FRONTS.filter((fr) => b.fy + 3 < fr.z && b.x < fr.x + fr.w && b.x + b.w > fr.x && b.y < fr.y + fr.h && b.fy > fr.y);
+export function behind(b, fronts) {
+  return fronts.filter((fr) => b.fy + 3 < fr.z && b.x < fr.x + fr.w && b.x + b.w > fr.x && b.y < fr.y + fr.h && b.fy > fr.y);
 }
 
 const swap = (el, period) => el.loop("opacity", { from: -6, to: 7, period, easing: "linear" });
@@ -60,6 +60,7 @@ export class Ambiance {
 
   /** Runs the 1 s timer while the village is animated and shown. */
   watch(cx, on, ctx) {
+    if (ctx.V !== this.ctx?.V) this.walk.clear(); // another village: its villagers start afresh
     this.ctx = ctx;
     if (on && !this.timer) this.timer = cx.timer.every(TICK, (cx) => this.tick(cx));
     else if (!on && this.timer) { this.timer.cancel(); this.timer = null; }
@@ -86,7 +87,7 @@ export class Ambiance {
       if (m && now >= m.leg.t1) { this.next(w, m, now); changed = true; }
       // redraw when a walker passes behind or out from behind a building, a stall, the board...
       if (m) {
-        const key = behind(this.box(w.id, m, now)).map((f) => f.key).join();
+        const key = behind(this.box(w.id, m, now), this.ctx.V.fronts).map((f) => f.key).join();
         if (key !== m.depth) { m.depth = key; changed = true; }
       }
     }
@@ -101,6 +102,11 @@ export class Ambiance {
     return { x: x - p.ax, y: y - p.ay, w: p.w, h: p.h, fy: y };
   }
 
+  /** A villager's stops in the shown village. */
+  route(w) {
+    return this.ctx?.V?.walkers?.[w.id] ?? [];
+  }
+
   /** The next leg: a pause at a stop (2-7 s), then on to the neighbouring stop (back at the ends). */
   next(w, m, now) {
     const here = m.leg.b;
@@ -111,9 +117,10 @@ export class Ambiance {
       return;
     }
     m.paused = false;
-    if (m.i + m.dir < 0 || m.i + m.dir >= w.route.length) m.dir = -m.dir;
-    m.i += m.dir;
-    const b = w.route[m.i];
+    const r = this.route(w);
+    if (m.i + m.dir < 0 || m.i + m.dir >= r.length) m.dir = -m.dir;
+    m.i = Math.max(0, Math.min(r.length - 1, m.i + m.dir));
+    const b = r[m.i];
     const d = Math.hypot(b[0] - here[0], b[1] - here[1]);
     m.face = b[0] < here[0] ? "" : "-g"; // sprites face left; -g faces right
     m.leg = { a: here, b, t0: now, t1: now + (d / w.speed) * 1000 };
@@ -130,12 +137,14 @@ export class Ambiance {
     };
 
     // walkers
+    const V = this.ctx.V;
     for (const w of WALKERS) {
-      if (!w.when(phase, working) || !CREATURES[w.id]) { this.walk.delete(w.id); continue; }
+      if (!w.when(phase, working) || !CREATURES[w.id] || this.route(w).length < 2) { this.walk.delete(w.id); continue; }
       let m = this.walk.get(w.id);
       if (!m) {
-        const i = Math.floor(w.route.length / 2);
-        m = { i, dir: 1, face: "", paused: true, leg: { a: w.route[i], b: w.route[i], t0: now, t1: now + 1500 } };
+        const r = this.route(w);
+        const i = Math.floor(r.length / 2);
+        m = { i, dir: 1, face: "", paused: true, leg: { a: r[i], b: r[i], t0: now, t1: now + 1500 } };
         this.walk.set(w.id, m);
       }
       const moving = m.leg.a !== m.leg.b && now < m.leg.t1;
@@ -163,13 +172,13 @@ export class Ambiance {
 
     // hens by the barn (day only), pecking at their own pace
     if (day(phase)) {
-      for (const [hx, hy, per] of HENS) {
+      for (const [hx, hy, per] of HENS.map((p) => V.at("barn", p))) {
         out.push({ z: hy + 3, el: div().absolute().left(hx).top(hy).w(0).h(0)
           .child(unswap(img("poule", "debout", hx % 2 ? "-g" : ""), per)).child(swap(img("poule", "picore", hx % 2 ? "-g" : ""), per)) });
       }
       // sparrows circling over the fields
       for (let k = 0; k < 3; k++) {
-        const per = 6000 + k * 1300, cx0 = 180 + k * 40, cy0 = 150 + k * 18;
+        const per = 6000 + k * 1300, [cx0, cy0] = V.at("barn", [180 + k * 40, 150 + k * 18]);
         out.push({ z: 0, el: div().absolute().left(cx0).top(cy0).w(0).h(0)
           .loop("left", { from: cx0 - 70, to: cx0 + 90, period: per })
           .loop("top", { from: cy0 - 16, to: cy0 + 14, period: per / 2.2 })
@@ -177,7 +186,8 @@ export class Ambiance {
       }
     }
     // the tavern cat
-    out.push({ z: CAT[1] + 3, el: div().absolute().left(CAT[0]).top(CAT[1]).w(0).h(0).child(img("chat", "assis")) });
+    const cat = V.at("tavern", CAT);
+    out.push({ z: cat[1] + 3, el: div().absolute().left(cat[0]).top(cat[1]).w(0).h(0).child(img("chat", "assis")) });
     // the stag at dawn and dusk
     if (phase === "aube" || phase === "crepuscule") {
       out.push({ z: STAG[1] + 3, el: div().absolute().left(STAG[0]).top(STAG[1]).w(0).h(0)
@@ -195,14 +205,14 @@ export class Ambiance {
     // the treasury: up to five coins, one per 20 % of account A's week left
     if (this.quota) {
       const coins = Math.max(0, Math.min(5, Math.ceil(this.quota.left / 20)));
-      const [tx, ty] = TREASURY;
+      const [tx, ty] = V.at("townhall", TREASURY);
       out.push({ z: ty + 3, el: div().id("tresor").absolute().left(tx - 14).top(ty - 12 - coins * 3).w(28).h(14 + coins * 3)
         .tooltip(tr("treasury", this.quota.left))
         .children(Array.from({ length: coins }, (_, i) => image(`${ART}/res-or.svg`).absolute().left(i % 2 ? 9 : 5).top(coins * 3 - i * 3).w(14).h(12))) });
       // fair pennants over the square on the last day before the weekly reset
       const left = this.quota.resets - now;
       if (left > 0 && left < 24 * 3600e3) {
-        const [[ax, ay], [bx, by]] = FAIR;
+        const [[ax, ay], [bx, by]] = FAIR.map((p) => V.at("square", p));
         const cols = ["#c8323a", "#e8c35a", "#3a6fc8", "#5aa04a"];
         const flags = Array.from({ length: 9 }, (_, i) => {
           const k = i / 8, x = ax + (bx - ax) * k, sag = Math.sin(Math.PI * k) * 14, y = ay + (by - ay) * k + sag;
