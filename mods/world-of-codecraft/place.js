@@ -10,10 +10,12 @@
 // mirrors), at its own speed. Frame-by-frame animation uses one shared data timer (~10 fps), only
 // while a visible unit needs it; movement itself is a native `left`/`top` transition. Heroes whose
 // frames aren't synced yet (tools/sync_heroes.py) stand still and breathe natively.
+// Only heroes with something going on (working, blocked, done, walking) animate; resting heroes and
+// shells stand still. Nothing animates while the window isn't on screen (hidden, minimized, covered).
 
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, spaces, run, setAgentOrder, props, focused, layout, shared, setShared } from "herdr";
+import { agents, spaces, run, setAgentOrder, props, focused, layout, shared, setShared, window as appWindow } from "herdr";
 import { UI, C, hash, clip, heroOf, heroTitle, guards, QUEST, sky, stop } from "./kit.js";
 import { WORLD, TILES, FRONTS } from "./monde-data.js";
 import { HEROES } from "./heros-data.js";
@@ -33,6 +35,7 @@ const RANK = { blocked: 0, done: 1, working: 2, idle: 3, garde: 4 };
 const LOG_KEY = "wocc.chronicle";
 const TICK = 100; // ms: the shared frame timer (10 fps)
 const ONLY_SELECTED = false; // if CPU is too high: frame-animate only the selected unit
+const onScreen = () => appWindow()?.visible !== false; // false: hidden, minimized, fully covered, other Space
 
 // Where each class works.
 const WORK = { mage: "tour", artificier: "atelier", guerrier: "caserne", pretre: "temple", rodeur: "grange", voleur: "etal1" };
@@ -95,9 +98,13 @@ export default class Place {
     this.sig = "";
     this.act = new Activites(); // what each hero does while working (Claude Code hook)
     this.amb = new Ambiance(); // village life: walkers, animals, treasury, fair (only when animated)
-    this.live = true; // the « Animations » toggle (shared wocc.anim): off = still images, no walk, no scenes
+    this.on = true; // the « Animations » toggle (shared wocc.anim): off = still images, no walk, no scenes
+    this.live = true; // animating now: the toggle is on and the window is on screen
+    this.shown = onScreen();
     try { this.log = JSON.parse(localStorage.getItem(LOG_KEY) ?? "[]"); } catch { this.log = []; }
     cx.timer.every(60_000, (cx) => { this.now = new Date(); cx.notify(); });
+    // the window going off screen or coming back: re-render, to stop or restart the animations
+    cx.timer.every(1000, (cx) => { const v = onScreen(); if (v !== this.shown) { this.shown = v; cx.notify(); } });
   }
 
   // ---------------------------------------------------------------- chronicle
@@ -212,6 +219,7 @@ export default class Place {
   unit(u, selected, night, t, animate) {
     const { a, h } = u;
     const st = a.status;
+    const lively = this.live && (Boolean(u.leg) || st === "working" || st === "blocked" || st === "done");
     const an = this.anim(u);
     const { w, h: hh, ax, ay } = an.info;
     const suffix = night ? "-n" : "";
@@ -225,8 +233,8 @@ export default class Place {
     }
     // rings under the feet
     if (selected) el = el.child(image(`${MONDE}/ring-selected.png`).absolute().left(-30).top(-17).w(60).h(33));
-    if (st === "blocked" && !u.leg) el = el.child(image(`${MONDE}/ring-blocked.png`).absolute().left(-30).top(-17).w(60).h(33).when(this.live, (e) => e.loop("opacity", { from: 0.2, to: 1, period: 460 })));
-    if (st === "done" && !u.leg) el = el.child(image(`${MONDE}/ring-done.png`).absolute().left(-30).top(-17).w(60).h(33).when(this.live, (e) => e.loop("opacity", { from: 0.45, to: 1, period: 1100 })));
+    if (st === "blocked" && !u.leg) el = el.child(image(`${MONDE}/ring-blocked.png`).absolute().left(-30).top(-17).w(60).h(33).when(lively, (e) => e.loop("opacity", { from: 0.2, to: 1, period: 460 })));
+    if (st === "done" && !u.leg) el = el.child(image(`${MONDE}/ring-done.png`).absolute().left(-30).top(-17).w(60).h(33).when(lively, (e) => e.loop("opacity", { from: 0.45, to: 1, period: 1100 })));
 
     // the sprite: every frame of the anim stacked (preloaded), only the current one shown
     let body;
@@ -240,7 +248,7 @@ export default class Place {
       // no frames yet: the standing sprite, breathing (1 px) or bobbing while it walks
       body = div().absolute().left(-ax).top(-ay).w(w).h(hh)
         .child(image(`${ART}/heros/${u.key}/stand${suffix}.png`).absolute().left(0).top(0).w(w).h(hh)
-          .when(this.live, (e) => e.loop("top", u.leg ? { from: 0, to: -2, period: 380 } : { from: 0, to: -1, period: 2600 + (hash(a.address) % 900) })));
+          .when(lively, (e) => e.loop("top", u.leg ? { from: 0, to: -2, period: 380 } : { from: 0, to: -1, period: 2600 + (hash(a.address) % 900) })));
     }
     el = el.child(body);
 
@@ -254,17 +262,17 @@ export default class Place {
     const head = -ay;
     if (st === "blocked" && !u.leg) {
       el = el.child(image(`${MONDE}/m-blocked.png`).absolute().left(-12).top(head - 42).w(24).h(38)
-        .when(this.live, (e) => e.loop("top", { from: head - 42, to: head - 50, period: 500 })).when(this.live, (e) => e.loop("opacity", { from: 0.35, to: 1, period: 520 })));
+        .when(lively, (e) => e.loop("top", { from: head - 42, to: head - 50, period: 500 })).when(lively, (e) => e.loop("opacity", { from: 0.35, to: 1, period: 520 })));
       el = el.child(div().absolute().left(18).top(head - 4).h(22).px(6).rounded(3).bg(C.parch).border_2().border_color(C.woodDark)
         .flex().items_center().whitespace_nowrap().font_family(UI).text_size(15).text_color(C.wax)
-        .when(this.live, (e) => e.frames(tr("help"), 900)).when(!this.live, (e) => e.child(tr("help")[0])));
+        .when(lively, (e) => e.frames(tr("help"), 900)).when(!lively, (e) => e.child(tr("help")[0])));
     }
     if (st === "done" && !u.leg) {
-      el = el.child(image(`${MONDE}/m-done.png`).absolute().left(-14).top(head - 42).w(28).h(38).when(this.live, (e) => e.loop("top", { from: head - 40, to: head - 48, period: 900 })));
-      el = el.child(div().absolute().left(-22).top(head + 10).size(3).bg(C.goldLight).when(this.live, (e) => e.loop("top", { from: head + 30, to: head - 6, period: 1000 })).when(this.live, (e) => e.loop("opacity", { from: 1, to: 0, period: 1000 })));
-      el = el.child(div().absolute().left(20).top(head + 20).size(3).bg("#fff2c0").when(this.live, (e) => e.loop("top", { from: head + 40, to: head + 2, period: 1300 })).when(this.live, (e) => e.loop("opacity", { from: 1, to: 0, period: 1300 })));
+      el = el.child(image(`${MONDE}/m-done.png`).absolute().left(-14).top(head - 42).w(28).h(38).when(lively, (e) => e.loop("top", { from: head - 40, to: head - 48, period: 900 })));
+      el = el.child(div().absolute().left(-22).top(head + 10).size(3).bg(C.goldLight).when(lively, (e) => e.loop("top", { from: head + 30, to: head - 6, period: 1000 })).when(lively, (e) => e.loop("opacity", { from: 1, to: 0, period: 1000 })));
+      el = el.child(div().absolute().left(20).top(head + 20).size(3).bg("#fff2c0").when(lively, (e) => e.loop("top", { from: head + 40, to: head + 2, period: 1300 })).when(lively, (e) => e.loop("opacity", { from: 1, to: 0, period: 1300 })));
     }
-    if (st === "idle" && !u.leg) el = el.child(image(`${ART}/z.svg`).absolute().left(14).top(head).size(8).when(this.live, (e) => e.loop("top", { from: head + 10, to: head - 14, period: 2600 })).when(this.live, (e) => e.loop("opacity", { from: 1, to: 0, period: 2600 })));
+    if (st === "idle" && !u.leg) el = el.child(image(`${ART}/z.svg`).absolute().left(14).top(head).size(8).when(lively, (e) => e.loop("top", { from: head + 10, to: head - 14, period: 2600 })).when(lively, (e) => e.loop("opacity", { from: 1, to: 0, period: 2600 })));
     if (!u.leg && !a.guard) el = el.children(this.act.layers(u, head, night, t));
     if (selected) {
       el = el.child(div().absolute().left(-15).top(head - 9).w(30).h(5).bg("#1b1420").border_1().border_color("#000000")
@@ -279,6 +287,7 @@ export default class Place {
   tick(cx, need) {
     if (need && !this.timer) {
       this.timer = cx.timer.every(TICK, (cx) => {
+        if (!onScreen()) return; // off screen: no frames (render stops this timer)
         const s = this.frameSig(Date.now());
         if (s !== this.sig) { this.sig = s; cx.notify(); }
       });
@@ -452,7 +461,9 @@ export default class Place {
     const nightK = sk.phase === "nuit" ? 1 : sk.phase === "jour" ? 0 : 0.55; // night layer over the day one
     const nightHeroes = sk.phase === "nuit";
 
-    this.live = shared("wocc.anim") !== false;
+    this.on = shared("wocc.anim") !== false;
+    this.shown = onScreen();
+    this.live = this.on && this.shown;
     if (!this.live) for (const m of this.mob.values()) m.legs = [];
     let list = agents().map((a) => ({ ...a }));
     if (props()?.demo) list = this.demo(); // screenshots: only the demo heroes, none of the person's agents
@@ -487,7 +498,8 @@ export default class Place {
     this.anims = [];
     for (const u of units) {
       const an = this.anim(u);
-      const animate = this.live && !hidden && visible(u) && an.frames && (!ONLY_SELECTED || u === sel);
+      const busy = u.a.status === "working" || u.a.status === "blocked" || u.a.status === "done";
+      const animate = this.live && !hidden && visible(u) && an.frames && busy && (!ONLY_SELECTED || u === sel);
       u.animate = animate;
       if (animate || u.leg) this.anims.push({ addr: u.a.address, fps: animate ? an.info.fps : 0, n: an.info.n ?? 1, ph: hash(u.a.address) % 997 });
     }
@@ -532,7 +544,7 @@ export default class Place {
       .children(things.map((th) => th.el))
       .children(this.smoke());
 
-    const panel = imm ? null : commandPanel(PANEL, this.minimap(units, vw), sel, { on: this.live, toggle: () => setShared("wocc.anim", !this.live) });
+    const panel = imm ? null : commandPanel(PANEL, this.minimap(units, vw), sel, { on: this.on, toggle: () => setShared("wocc.anim", !this.on) });
 
     return h_flex().id("place").size_full().bg(C.slate)
       .on_size_change((s, cx) => {

@@ -19,7 +19,7 @@
 // end of work switch at once).
 
 import { div, image } from "gpui-kit";
-import { home, readTextFile } from "herdr";
+import { home, readTextFile, window as appWindow } from "herdr";
 import { hash, UI, C, heroOf } from "./kit.js";
 import { CREATURES } from "./creatures-data.js";
 import { t as tr } from "./i18n.js";
@@ -82,7 +82,7 @@ export class Activites {
   }
 
   async poll(cx) {
-    if (this.busy) return;
+    if (this.busy || appWindow()?.visible === false) return; // off screen: catch up when shown
     this.busy = true;
     let changed = false;
     try {

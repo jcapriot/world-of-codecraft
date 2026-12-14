@@ -8,7 +8,7 @@
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { spaces, agents, run, props, openOverlay, checking, shared } from "herdr";
+import { spaces, agents, run, props, openOverlay, checking, shared, window as appWindow } from "herdr";
 import { Worktrees } from "./worktrees.js";
 import { PastQuests, ago } from "./pastquests.js";
 import { SideQuests, span } from "./sidequests.js";
@@ -44,7 +44,7 @@ export default class Tableau {
     this.over = null;
     if (!props()?.demo && !checking()) {
       this.wt.start(cx);
-      cx.timer.every(2000, () => this.side.tick([...new Set(spaces().map((s) => s.machine ?? null))], cx));
+      cx.timer.every(2000, () => appWindow()?.visible !== false && this.side.tick([...new Set(spaces().map((s) => s.machine ?? null))], cx));
       cx.spawn(async () => { for (const m of new Set([null, ...spaces().map((s) => s.machine ?? null)])) await prefetchAgents(m); });
     }
   }

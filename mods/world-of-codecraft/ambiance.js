@@ -10,6 +10,7 @@
 // almost instant switch instead of a slow crossfade.
 
 import { div, image, svg } from "gpui-kit";
+import { window as appWindow } from "herdr";
 import { readQuotas, left as timeLeft } from "./kit.js";
 import { CREATURES } from "./creatures-data.js";
 import { FRONTS } from "./monde-data.js";
@@ -77,6 +78,7 @@ export class Ambiance {
   }
 
   tick(cx) {
+    if (appWindow()?.visible === false) return; // off screen: nothing to show
     const now = Date.now();
     let changed = false;
     for (const w of WALKERS) {
