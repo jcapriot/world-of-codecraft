@@ -24,7 +24,11 @@ export const LISIERE = {
   etal1: [[2250, 205], [2282, 242], [2225, 240]],
 };
 
-/** The campfire and the resting ring round it (idle heroes). */
+/** The tavern: resting heroes walk to its door and go in (not drawn while inside); the sign over
+ *  it, on the grass to its right, counts them by district. */
+export const TAVERN = { door: [1570, 266], sign: [1785, 34] };
+
+/** The campfire and the resting ring round it (no longer used by idle heroes, who sleep in the tavern). */
 export const FIRE = [1598, 352];
 export const REST = [[1555, 362], [1640, 372], [1600, 330], [1530, 342], [1680, 350], [1570, 388], [1628, 394], [1665, 328], [1505, 372], [1712, 380]];
 

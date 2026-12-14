@@ -11,15 +11,16 @@
 // while a visible unit needs it; movement itself is a native `left`/`top` transition. Heroes whose
 // frames aren't synced yet (tools/sync_heroes.py) stand still and breathe natively.
 // Only heroes with something going on (working, blocked, done, walking) animate; resting heroes and
-// shells stand still. Nothing animates while the window isn't on screen (hidden, minimized, covered).
+// shells stand still. Resting heroes sleep in the tavern: they walk to its door, go in and aren't
+// drawn, and the sign beside it counts them by district. Nothing animates while the window isn't on screen (hidden, minimized, covered).
 
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, spaces, run, setAgentOrder, props, focused, layout, shared, setShared, window as appWindow } from "herdr";
-import { UI, C, hash, clip, heroOf, heroTitle, guards, QUEST, sky, stop } from "./kit.js";
+import { UI, C, hash, clip, heroOf, heroTitle, guards, QUEST, sky, stop, district } from "./kit.js";
 import { WORLD, TILES, FRONTS } from "./monde-data.js";
 import { HEROES } from "./heros-data.js";
-import { SPOTS, FIRE, REST, ROAD, BUILDINGS, market, SMOKE, GLOWS, LISIERE } from "./lieux.js";
+import { SPOTS, FIRE, REST, ROAD, BUILDINGS, market, SMOKE, GLOWS, LISIERE, TAVERN } from "./lieux.js";
 import { t as tr, detectLang } from "./i18n.js";
 import { Activites } from "./activite.js";
 import { Ambiance, behind } from "./ambiance.js";
@@ -122,7 +123,7 @@ export default class Place {
       for (const a of list) {
         const was = this.prev.get(a.address);
         const h = heroOf(a.address, a.program);
-        const where = a.status === "idle" ? tr("campfire") : placeName(h.cls);
+        const where = a.status === "idle" ? BUILDINGS.taverne.nom : placeName(h.cls);
         const quest = a.tab_name && !/^\d+$/.test(a.tab_name) ? tr("quoted", clip(a.tab_name, 34)) : "";
         if (!was) this.say(`[${where}] ${tr("arrives", heroTitle(h), h.prog)}`, a.status, a.address);
         else if (was.status !== a.status) {
@@ -165,11 +166,13 @@ export default class Place {
     });
     // keep a unit on its current spot when it stays in the same group (no shuffling)
     for (const u of want) {
+      if (u.group === "repos") continue;
       const m = this.mob.get(u.a.address);
       if (m && m.group === u.group && !taken.has(m.goal.join())) { taken.add(m.goal.join()); goals.set(u.a.address, m.goal); }
     }
     for (const u of want) {
       if (goals.has(u.a.address)) continue;
+      if (u.group === "repos") { goals.set(u.a.address, TAVERN.door); continue; } // everyone goes in by the one door
       let g = u.spots.find((p) => !taken.has(p.join()));
       if (!g) { const k = taken.size; const base = u.spots[k % u.spots.length]; g = [base[0] + 18 * (1 + Math.floor(k / u.spots.length)), base[1] + 6]; }
       taken.add(g.join());
@@ -199,7 +202,7 @@ export default class Place {
       }
       if (m.legs.length && t >= m.legs[m.legs.length - 1].t1) m.legs = [];
       const p = this.pos(m, t);
-      out.push({ a: u.a, h: u.h, x: p.x, y: p.y, leg: p.leg, key: `${RACE_EN[u.h.race]}-${CLS_EN[u.h.cls]}` });
+      out.push({ a: u.a, h: u.h, x: p.x, y: p.y, leg: p.leg, inside: u.group === "repos" && !p.leg, key: `${RACE_EN[u.h.race]}-${CLS_EN[u.h.cls]}` });
     }
     for (const k of [...this.mob.keys()]) if (!alive.has(k)) this.mob.delete(k);
     return out;
@@ -314,6 +317,38 @@ export default class Place {
   }
 
   // ---------------------------------------------------------------- world parts
+
+  /** The sign beside the tavern: who sleeps inside, by district (click a row: its latest hero). */
+  tavernSign(inside) {
+    if (!inside.length) return [];
+    const sps = spaces();
+    const by = new Map();
+    for (const u of inside) {
+      const k = u.a.space ?? "";
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push(u);
+    }
+    const rows = [...by.entries()]
+      .map(([id, us]) => ({ id, us, sp: sps.find((s) => s.id === id) ?? null }))
+      .sort((p, q) => (p.sp?.index ?? 99) - (q.sp?.index ?? 99));
+    const [x, y] = TAVERN.sign;
+    return [v_flex().id("enseigne").absolute().left(x - 70).top(y).w(140).p(4).gap(1).rounded(3)
+      .bg(C.parch).border_2().border_color(C.woodDark).shadow_md()
+      .on_mouse_down("left", stop)
+      .child(div().font_family(UI).text_size(13).text_color(C.woodDark).text_center().child(`${BUILDINGS.taverne.nom} · zZ ${inside.length}`))
+      .children(rows.map(({ id, us, sp }) => {
+        const d = sp ? district(sp) : null;
+        const names = us.map((u) => `${heroTitle(u.h)} · ${u.a.tab_name ?? ""}`).join("\n");
+        const latest = [...us].sort((p, q) => (q.a.seq ?? 0) - (p.a.seq ?? 0))[0];
+        return h_flex().id(`enseigne-${id}`).gap(4).items_center().px(3).rounded(2).cursor_pointer()
+          .hover((e) => e.bg("#00000018"))
+          .tooltip(`${d?.titre ?? ""}\n${names}`)
+          .on_click(() => { if (!latest.a.demoHero) run("agent.focus", { terminal: latest.a.address }); })
+          .child(div().size(9).flex_none().rounded(2).bg(d?.color ?? C.woodDark).border_1().border_color("#000000"))
+          .child(div().flex_1().overflow_hidden().whitespace_nowrap().font_family(UI).text_size(12).text_color(C.ink).child(d ? `${d.num} · ${clip(d.nom, 12)}` : "?"))
+          .child(div().flex_none().font_family(UI).text_size(12).text_color(C.inkSoft).child(`zZ ${us.length}`));
+      }))];
+  }
 
   smoke() {
     const out = [];
@@ -475,7 +510,7 @@ export default class Place {
     if (!props()?.demo) setAgentOrder(order.map((a) => a.address));
     const gs = guards().slice(0, 4).map((p) => ({ address: p.terminal, pane: p.pane, guard: true, status: "garde", program: p.program, tab_name: p.title, focused: p.focused }));
     this.act.watch(cx, order, this.hidden(), !this.live);
-    const units = this.units([...order, ...gs], t);
+    let units = this.units([...order, ...gs], t);
 
     // the selected unit = the focused agent (or the focused shell)
     const f = focused();
@@ -491,6 +526,9 @@ export default class Place {
       if (imm) this.camY = sel.y - 60 - (this.h ?? WORLD.h) / 2; // and bring the village back into view
     } else if (sel?.leg && !this.manual) this.camX = sel.x - vw / 2; // and follow it while it walks
     const camX = this.cam(vw);
+    // heroes asleep in the tavern aren't drawn (the selected one waits at its door)
+    const all = units;
+    units = all.filter((u) => !u.inside || u === sel);
 
     // frame animation: visible units with frames, or any walking unit
     const hidden = this.hidden();
@@ -542,6 +580,7 @@ export default class Place {
       .children(this.glows(nightK))
       .children(this.hitboxes())
       .children(things.map((th) => th.el))
+      .children(this.tavernSign(all.filter((u) => u.inside)))
       .children(this.smoke());
 
     const panel = imm ? null : commandPanel(PANEL, this.minimap(units, vw), sel, { on: this.on, toggle: () => setShared("wocc.anim", !this.on) });
