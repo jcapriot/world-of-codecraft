@@ -296,13 +296,14 @@ export default class Place {
 
   /** The sign beside the tavern: who sleeps inside (click a name: that hero). */
   tavernSign(inside) {
-    if (!inside.length) return [];
+    if (!inside.length || !this.signOpen) return [];
     const MAX = 6;
     const us = [...inside].sort((p, q) => (q.a.seq ?? 0) - (p.a.seq ?? 0));
     const [x, y] = this.V.tavern.sign;
     return [v_flex().id("enseigne").absolute().left(x - 70).top(y).w(140).p(4).gap(1).rounded(3)
       .bg(C.parch).border_2().border_color(C.woodDark).shadow_md()
       .on_mouse_down("left", stop)
+      .on_hover((over, cx) => this.signHover("sign", over, cx))
       .child(div().font_family(UI).text_size(13).text_color(C.woodDark).text_center().child(`${BUILDINGS.taverne.nom} · zZ ${inside.length}`))
       .children(us.slice(0, MAX).map((u) => h_flex().id(`enseigne-${u.a.address}`).px(3).rounded(2).cursor_pointer()
         .hover((e) => e.bg("#00000018"))
@@ -311,6 +312,15 @@ export default class Place {
         .child(div().flex_1().overflow_hidden().whitespace_nowrap().font_family(UI).text_size(12).text_color(C.ink)
           .child(clip(u.a.tab_name && !/^\d+$/.test(u.a.tab_name) ? u.a.tab_name : heroTitle(u.h), 20)))))
       .when(us.length > MAX, (e) => e.child(div().font_family(UI).text_size(11).text_color(C.inkSoft).text_center().child(tr("tavernMore", us.length - MAX))))];
+  }
+
+  /** The sign shows while the pointer is on the tavern or the sign itself (a short grace to cross the gap). */
+  signHover(part, over, cx) {
+    this.signHot = { ...this.signHot, [part]: over };
+    if (over) { if (!this.signOpen) { this.signOpen = true; cx.notify(); } return; }
+    cx.timer.after(250, (cx) => {
+      if (this.signOpen && !this.signHot.bat && !this.signHot.sign) { this.signOpen = false; cx.notify(); }
+    });
   }
 
   /** The signpost (top right of the view): the other districts with heroes, by status; click to go there. */
@@ -371,6 +381,7 @@ export default class Place {
       let el = div().id(`bat-${k}`).absolute().left(b.box[0]).top(b.box[1]).w(b.box[2]).h(b.box[3])
         .tooltip(r ? tr("recruitTip", b.nom, r.what) : b.nom);
       if (r) el = el.on_click((e) => { if (e.click_count === 2) run("tab.new", r.argv ? { argv: r.argv } : {}); });
+      if (k === "taverne") el = el.on_hover((over, cx) => this.signHover("bat", over, cx));
       return el;
     });
   }
